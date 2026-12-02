@@ -9,6 +9,7 @@ deployment trigger or GitHub Actions publisher.
 | Input | Image | Purpose |
 | --- | --- | --- |
 | `e2b-runtime/Dockerfile` | `e2b-runtime` | E2B import/boot fixture with Docker Engine and a source-pinned experimental host agent |
+| `namespace-runtime/Dockerfile` | `namespace-runtime` (source only) | Namespace host-agent container using the provider's Docker proxy |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
 Flagged development consumers follow `e2b-runtime:latest` and `base:latest`.
@@ -17,13 +18,23 @@ use the immutable image reference in the build's `artifacts/e2b-runtime.json`
 or `artifacts/base.json`. Each records the source revision, platform and SHA-256 of `/etc/buildkite/byoc-image`.
 The build also records the host agent binary hash and experimental command help.
 
-The host agent supplies its own binary read-only at `/buildkite-agent/bin/buildkite-agent` in the job container. No
-agent is registered and no job/provider credentials are baked into either image.
+The host agent supplies its own binary read-only at `/buildkite-agent/bin/buildkite-agent` in the job container.
+No agent is registered at build time and no job/provider credentials are baked into the images.
 E2B template preparation calls image-owned `/bin/start` and `/bin/ready`.
 They start the uncredentialed Docker service idempotently with `systemctl start docker.service`,
 check `docker info`, and pull `base:latest` before capturing warm state. E2B already starts system services;
 launching a second `dockerd` conflicts with the running daemon. Preparation must
 not start a registered agent.
+
+Namespace injects its Docker proxy into the host-agent container with `dockerSockPath: /var/run/docker.sock`.
+The executor requires the proxy to launch sibling containers with container-aware bind mounts. The runtime
+does not include `dockerd` or use systemd. `/bin/start` runs `/bin/ready`, which checks the proxy and
+pulls `base:latest`. With no arguments startup only prepares the runtime; with agent arguments it then
+execs the pinned agent. Invoke `start` with `--executor-docker-mount-socket=false` so the job itself
+does not receive the proxy socket. The agent binary is copied and checksum-verified from the immutable
+E2B runtime build for agent revision `6592e5808206fd1eae39ee764e9a137d6e78f051`; its boot scripts are not copied.
+Namespace is not in the publish job. A separate publication must supply an immutable registry digest
+for Rails to use in dev. Do not ship the Rails integration until it passes qualification on real Namespace.
 
 The experimental agent uses `start --experiment docker-executor --executor docker`
 with the shared base as `--executor-docker-image`. The server resolves
