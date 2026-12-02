@@ -9,13 +9,15 @@ deployment trigger or GitHub Actions publisher.
 | Input | Image | Purpose |
 | --- | --- | --- |
 | `e2b-runtime/Dockerfile` | `e2b-runtime` | E2B import/boot fixture with Docker Engine and a source-pinned experimental host agent |
-| `namespace-runtime/Dockerfile` | `namespace-runtime` (source only) | Namespace host-agent container using the provider's Docker proxy |
+| `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
 Flagged development consumers follow `e2b-runtime:latest` and `base:latest`.
-The publisher updates the base first, then the runtime. For reproducible qualification,
-use the immutable image reference in the build's `artifacts/e2b-runtime.json`
-or `artifacts/base.json`. Each records the source revision, platform and SHA-256 of `/etc/buildkite/byoc-image`.
+The pipeline currently selects only `namespace-runtime`, publishing its `lab-${BUILDKITE_COMMIT}`
+tag without building or moving any other tag. The publisher's original no-argument mode updates the
+base first, then the E2B runtime. For reproducible qualification, use the immutable image reference in
+the build's `artifacts/namespace-runtime.json` (or `artifacts/e2b-runtime.json` and `artifacts/base.json`
+from earlier builds). Each records the source revision, platform and SHA-256 of `/etc/buildkite/byoc-image`.
 The build also records the host agent binary hash and experimental command help.
 
 The host agent supplies its own binary read-only at `/buildkite-agent/bin/buildkite-agent` in the job container.
@@ -33,8 +35,8 @@ pulls `base:latest`. With no arguments startup only prepares the runtime; with a
 execs the pinned agent. Invoke `start` with `--executor-docker-mount-socket=false` so the job itself
 does not receive the proxy socket. The agent binary is copied and checksum-verified from the immutable
 E2B runtime build for agent revision `6592e5808206fd1eae39ee764e9a137d6e78f051`; its boot scripts are not copied.
-Namespace is not in the publish job. A separate publication must supply an immutable registry digest
-for Rails to use in dev. Do not ship the Rails integration until it passes qualification on real Namespace.
+Pin the digest from the Namespace publish job in Rails for dev. Do not ship the Rails integration
+until it passes qualification on real Namespace.
 
 The experimental agent uses `start --experiment docker-executor --executor docker`
 with the shared base as `--executor-docker-image`. The server resolves
