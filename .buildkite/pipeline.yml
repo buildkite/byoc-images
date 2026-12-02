@@ -10,10 +10,10 @@ steps:
       - docker build --check -f base/Dockerfile .
     timeout_in_minutes: 5
 
-  - label: ":docker: Publish Namespace lab candidate"
+  - label: ":docker: Build and publish lab images"
     key: publish
     if: build.branch == "main" && build.source == "webhook"
     depends_on: validate
-    command: .buildkite/publish.sh namespace-runtime
+    command: .buildkite/publish.sh
     timeout_in_minutes: 45
     artifact_paths: artifacts/*

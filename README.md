@@ -12,13 +12,11 @@ deployment trigger or GitHub Actions publisher.
 | `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
-Flagged development consumers follow `e2b-runtime:latest` and `base:latest`.
-The pipeline currently selects only `namespace-runtime`, publishing its `lab-${BUILDKITE_COMMIT}`
-tag without building or moving any other tag. The publisher's original no-argument mode updates the
-base first, then the E2B runtime. For reproducible qualification, use the immutable image reference in
-the build's `artifacts/namespace-runtime.json` (or `artifacts/e2b-runtime.json` and `artifacts/base.json`
-from earlier builds). Each records the source revision, platform and SHA-256 of `/etc/buildkite/byoc-image`.
-The build also records the host agent binary hash and experimental command help.
+The publisher builds the base first, then the E2B and Namespace runtimes. It pushes
+`lab-${BUILDKITE_COMMIT}` and `latest` for each image. For reproducible qualification,
+use the immutable reference in the build's `artifacts/<image>.json`, which records the source
+revision, platform, and SHA-256 of `/etc/buildkite/byoc-image`.
+The build also records each runtime's host agent binary hash and experimental command help.
 
 The host agent supplies its own binary read-only at `/buildkite-agent/bin/buildkite-agent` in the job container.
 No agent is registered at build time and no job/provider credentials are baked into the images.
