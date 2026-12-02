@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+/bin/ready
+if (( $# > 0 )); then
+  exec /usr/bin/buildkite-agent "$@"
+fi

@@ -8,7 +8,7 @@ export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 
-for image in base e2b-runtime; do
+for image in base e2b-runtime namespace-runtime; do
   dockerfile="$image/Dockerfile"
   ref="$registry/$image:$tag"
   latest_ref="$registry/$image:latest"
@@ -22,14 +22,14 @@ for image in base e2b-runtime; do
     > "artifacts/$image-marker.sha256"
   docker run --rm --entrypoint cat "$ref" /etc/buildkite/byoc-image \
     > "artifacts/$image-marker.txt"
-  if [[ "$image" == e2b-runtime ]]; then
+  if [[ "$image" != base ]]; then
     docker run --rm --entrypoint bash "$ref" -ec \
-      'test -x /bin/start; test -x /bin/ready; bash -n /bin/start /bin/ready'
+      'test -x /bin/start; test -x /bin/ready; bash -n /bin/start /bin/ready; sha256sum -c /etc/buildkite/agent.sha256'
     docker run --rm --entrypoint buildkite-agent "$ref" start --help \
-      > artifacts/docker-executor-help.txt
-    grep -F -- --executor-docker-image artifacts/docker-executor-help.txt
+      > "artifacts/$image-docker-executor-help.txt"
+    grep -F -- --executor-docker-image "artifacts/$image-docker-executor-help.txt"
     docker run --rm --entrypoint cat "$ref" /etc/buildkite/agent.sha256 \
-      > artifacts/agent.sha256
+      > "artifacts/$image-agent.sha256"
   else
     docker run --rm --entrypoint bash "$ref" -ec \
       'if command -v buildkite-agent; then exit 1; fi; node --version; git lfs version; aws --version; docker compose version; docker buildx version' \
@@ -40,9 +40,15 @@ for image in base e2b-runtime; do
   buildkite-agent oidc request-token \
     --audience "https://$registry" --lifetime 300 \
     | docker login "$registry" --username buildkite --password-stdin
-  docker push "$ref"
+  push_log="artifacts/$image-push.log"
+  docker push "$ref" | tee "$push_log"
+  digest=$(awk -v tag="$tag:" '$1 == tag && $2 == "digest:" { print $3 }' "$push_log")
+  if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+    echo "Missing manifest digest for $ref" >&2
+    exit 1
+  fi
+  digest_ref="$registry/$image@$digest"
   docker push "$latest_ref"
-  digest_ref=$(docker image inspect "$ref" --format '{{index .RepoDigests 0}}')
   jq -n --arg image "$image" --arg reference "$digest_ref" \
     --arg source_revision "$BUILDKITE_COMMIT" \
     --arg marker_path /etc/buildkite/byoc-image \
