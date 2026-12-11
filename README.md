@@ -47,9 +47,11 @@ agent starts. Use a `docker save` archive if local native registry import fails.
 The experimental agent uses `start --experiment docker-executor --executor docker`
 with the shared base as `--executor-docker-image`. The server resolves
 step, pipeline, queue, then default image into the typed Agent API `image` field;
-`BUILDKITE_IMAGE` cannot select it. The job image supplies its shell, Git, CA
-certificates and any Docker CLI/plugins it needs. The registered agent stays
-outside. Docker socket access defaults on and grants VM control, so each VM
+`BUILDKITE_IMAGE` cannot select it. The job image supplies its shell, Git and CA
+certificates. For Smol, Buildkite mounts the guest's Docker CLI and Compose
+plugin read-only into the selected job image. Compose services run as sibling
+containers on the guest's Docker daemon. The registered agent stays outside
+the job container. Docker socket access defaults on and grants VM control, so each VM
 must run one job and be destroyed after it. At the pinned agent revision,
 blocking signature verification rejects per-job images because image selection
 is not yet covered by the signed-step protocol.
