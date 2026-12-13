@@ -33,11 +33,20 @@ trap 'exit 130' INT
 
 if [[ "$1" == --with-docker ]]; then
   shift
+  # overlay2 cannot use an overlay upper directory, such as a Fly Machine's root filesystem.
+  mkdir -p /var/lib/docker
+  if [[ "$(stat -f -c %T /var/lib/docker)" == overlayfs ]]; then
+    truncate -s "$(( $(df -Pm /var/lib | awk 'NR == 2 { print $4 }') - 1024 ))M" /var/lib/docker.img
+    mkfs.ext4 -q -F -m 0 /var/lib/docker.img
+    mount -o loop /var/lib/docker.img /var/lib/docker
+  fi
   setsid dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 \
     --exec-opt native.cgroupdriver=cgroupfs --mtu=1400 &
   daemon_pid=$!
   pids+=("$daemon_pid")
-  setsid /bin/bash -euc '/bin/ready; exec /usr/bin/buildkite-agent "$@"' -- "$@" &
+  # A fresh daemon has no warm state to keep, so let the agent pull only the job's image.
+  setsid /bin/bash -euc 'for _ in {1..30}; do docker info >/dev/null 2>&1 && break; sleep 1; done
+    docker info >/dev/null; exec /usr/bin/buildkite-agent "$@"' -- "$@" &
 else
   setsid /bin/ready &
 fi
