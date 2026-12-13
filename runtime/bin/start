@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# == 0 )); then
+  exec sudo -n /usr/bin/systemctl start docker.service
+fi
+
+daemon_pid=
+pids=()
+
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
+cleanup() {
+  local pid running
+  for pid in "${pids[@]}"; do
+    kill -TERM -- "-$pid" 2>/dev/null || true
+  done
+  for _ in {1..50}; do
+    running=false
+    for pid in "${pids[@]}"; do
+      if kill -0 -- "-$pid" 2>/dev/null; then running=true; fi
+    done
+    if ! "$running"; then break; fi
+    sleep 0.1
+  done
+  for pid in "${pids[@]}"; do
+    kill -KILL -- "-$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+}
+trap 'cleanup' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+if [[ "$1" == --with-docker ]]; then
+  shift
+  setsid dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 \
+    --exec-opt native.cgroupdriver=cgroupfs --mtu=1400 &
+  daemon_pid=$!
+  pids+=("$daemon_pid")
+  setsid /bin/bash -euc '/bin/ready; exec /usr/bin/buildkite-agent "$@"' -- "$@" &
+else
+  setsid /bin/ready &
+fi
+pids+=("$!")
+status=0
+wait -n "${pids[@]}" || status=$?
+if [[ -n "$daemon_pid" ]] && ! kill -0 "$daemon_pid" 2>/dev/null; then
+  echo "Docker exited before the host agent completed" >&2
+  exit 1
+fi
+if (( status == 0 )) && [[ -z "$daemon_pid" ]]; then
+  trap - EXIT TERM INT
+  exec /usr/bin/buildkite-agent "$@"
+fi
+exit "$status"

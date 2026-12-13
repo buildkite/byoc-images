@@ -28,14 +28,14 @@ RUN apt-get update \
        git iptables openssh-client sudo \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /etc/buildkite /buildkite/builds /buildkite/job-context \
-    && printf 'image=e2b-runtime\nsource_revision=%s\nagent_revision=%s\nqualification=lab-only\n' \
+    && printf 'image=runtime\nsource_revision=%s\nagent_revision=%s\nqualification=lab-only\n' \
        "$SOURCE_REVISION" "$AGENT_REVISION" > /etc/buildkite/byoc-image \
     && dpkg-query -W > /etc/buildkite/packages.txt
 
 COPY --from=docker /usr/local/bin/docker /usr/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/ /usr/local/lib/docker/cli-plugins/
 COPY --from=agent /src/agent/pkg/buildkite-agent-linux-amd64 /usr/bin/buildkite-agent
-COPY --chmod=755 e2b-runtime/bin/start e2b-runtime/bin/ready /usr/bin/
+COPY --chmod=755 runtime/bin/start runtime/bin/ready /usr/bin/
 RUN buildkite-agent start --help | grep -F -- --executor-docker-image \
     && sha256sum /usr/bin/buildkite-agent > /etc/buildkite/agent.sha256 \
     && dockerd --version && docker compose version && docker buildx version
