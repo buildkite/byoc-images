@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec timeout 12s /bin/bash -ec '
+  until docker --host=unix:///var/run/docker.sock info >/dev/null 2>&1; do
+    sleep 1
+  done
+'

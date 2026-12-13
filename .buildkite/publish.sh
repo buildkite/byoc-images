@@ -8,7 +8,7 @@ export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 
-for image in base e2b-runtime namespace-runtime; do
+for image in base e2b-runtime namespace-runtime smol-runtime; do
   dockerfile="$image/Dockerfile"
   ref="$registry/$image:$tag"
   latest_ref="$registry/$image:latest"

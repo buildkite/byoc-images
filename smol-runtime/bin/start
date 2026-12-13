@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -S /var/run/docker.sock ]]; then
+  echo "The Smol runtime needs its own Docker daemon, not an existing socket." >&2
+  exit 1
+fi
+
+if [[ "$(findmnt -n -o FSTYPE --mountpoint /storage)" == ext4 ]]; then
+  data_root=/storage/docker
+elif mountpoint -q /var/lib/docker && mountpoint -q /var/lib/containerd; then
+  data_root=/var/lib/docker
+else
+  echo "Provide Smol Cloud storage or mount guest volumes for Docker and containerd." >&2
+  exit 1
+fi
+
+exec /usr/bin/dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 --data-root="$data_root"

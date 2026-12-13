@@ -10,9 +10,10 @@ deployment trigger or GitHub Actions publisher.
 | --- | --- | --- |
 | `e2b-runtime/Dockerfile` | `e2b-runtime` | E2B import/boot fixture with Docker Engine and a source-pinned experimental host agent |
 | `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
+| `smol-runtime/Dockerfile` | `smol-runtime` | Smol Machines guest with Docker Engine and a pinned published Linux agent |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
-The publisher builds the base first, then the E2B and Namespace runtimes. It pushes
+The publisher builds the base first, then the provider runtimes. It pushes
 `lab-${BUILDKITE_COMMIT}` and `latest` for each image. For reproducible qualification,
 use the immutable reference in the build's `artifacts/<image>.json`, which records the source
 revision, platform, and SHA-256 of `/etc/buildkite/byoc-image`.
@@ -36,12 +37,21 @@ E2B runtime build for agent revision `6592e5808206fd1eae39ee764e9a137d6e78f051`;
 Pin the digest from the Namespace publish job in Rails for dev. Do not ship the Rails integration
 until it passes qualification on real Namespace.
 
+Smol Machines imports `smol-runtime` as the guest image, not the job image.
+The image starts Docker without systemd, using `/storage/docker` on Smol Cloud's
+ext4 disk. For local `smolvm`, attach guest volumes at `/var/lib/docker` and
+`/var/lib/containerd`. Startup refuses to use the guest root filesystem or a
+host Docker socket. `/bin/ready` checks the guest Docker daemon before the
+agent starts. Use a `docker save` archive if local native registry import fails.
+
 The experimental agent uses `start --experiment docker-executor --executor docker`
 with the shared base as `--executor-docker-image`. The server resolves
 step, pipeline, queue, then default image into the typed Agent API `image` field;
-`BUILDKITE_IMAGE` cannot select it. The job image supplies its shell, Git, CA
-certificates and any Docker CLI/plugins it needs. The registered agent stays
-outside. Docker socket access defaults on and grants VM control, so each VM
+`BUILDKITE_IMAGE` cannot select it. The job image supplies its shell, Git and CA
+certificates. For Smol, Buildkite mounts the guest's Docker CLI and Compose
+plugin read-only into the selected job image. Compose services run as sibling
+containers on the guest's Docker daemon. The registered agent stays outside
+the job container. Docker socket access defaults on and grants VM control, so each VM
 must run one job and be destroyed after it. At the pinned agent revision,
 blocking signature verification rejects per-job images because image selection
 is not yet covered by the signed-step protocol.
