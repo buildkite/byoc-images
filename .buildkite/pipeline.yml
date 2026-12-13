@@ -8,6 +8,7 @@ steps:
       - docker build --check -f e2b-runtime/Dockerfile .
       - docker build --check -f namespace-runtime/Dockerfile .
       - docker build --check -f smol-runtime/Dockerfile .
+      - docker build --check -f fly-runtime/Dockerfile .
       - docker build --check -f base/Dockerfile .
     timeout_in_minutes: 5
 

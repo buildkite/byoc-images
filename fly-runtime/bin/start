@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 \
+  --exec-opt native.cgroupdriver=cgroupfs --mtu=1400 &
+daemon_pid=$!
+agent_pid=
+
+trap '
+  if [[ -n "$agent_pid" ]]; then
+    kill "$agent_pid" 2>/dev/null || true
+  fi
+  kill "$daemon_pid" 2>/dev/null || true
+  wait 2>/dev/null || true
+' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+/bin/ready
+if (( $# == 0 )); then
+  exit 0
+fi
+
+"$@" &
+agent_pid=$!
+status=0
+wait -n "$daemon_pid" "$agent_pid" || status=$?
+if ! kill -0 "$daemon_pid" 2>/dev/null; then
+  echo "Docker exited while the host agent was running" >&2
+  exit 1
+fi
+exit "$status"

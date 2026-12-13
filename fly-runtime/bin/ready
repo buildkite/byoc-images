@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+for (( attempt = 0; attempt < 30; attempt++ )); do
+  if docker info >/dev/null 2>&1; then
+    exec docker pull packages.buildkite.com/buildkite/byoc/base:latest
+  fi
+  sleep 1
+done
+
+echo "Docker did not become ready within 30 seconds" >&2
+exit 1

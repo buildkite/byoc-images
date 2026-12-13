@@ -11,6 +11,7 @@ deployment trigger or GitHub Actions publisher.
 | `e2b-runtime/Dockerfile` | `e2b-runtime` | E2B import/boot fixture with Docker Engine and a source-pinned experimental host agent |
 | `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
 | `smol-runtime/Dockerfile` | `smol-runtime` | Smol Machines guest with Docker Engine and a pinned published Linux agent |
+| `fly-runtime/Dockerfile` | `fly-runtime` | Unpublished Fly Machine candidate with its own Docker daemon |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
 The publisher builds the base first, then the provider runtimes. It pushes
@@ -55,6 +56,17 @@ the job container. Docker socket access defaults on and grants VM control, so ea
 must run one job and be destroyed after it. At the pinned agent revision,
 blocking signature verification rejects per-job images because image selection
 is not yet covered by the signed-step protocol.
+
+The Fly candidate reuses the same immutable agent/tool image, with separate boot
+scripts because Fly supplies its own init rather than systemd. `/bin/start`
+starts a Unix-socket-only Docker daemon with overlay2 storage, cgroupfs, legacy
+iptables, and MTU 1400. `/bin/ready` waits for Docker and pulls the shared base.
+With no arguments startup prepares the runtime without registering an agent;
+otherwise it runs the supplied host-agent command and preserves its exit status.
+The wrapper stops both processes on exit or signal, and fails if Docker exits
+first. Storage is disposable Machine rootfs, with no volume or shared cache.
+The Fly candidate is excluded from the publisher. Its kernel, storage capacity,
+networking, and full job lifecycle still require qualification on real Fly.
 
 These are lab candidates. Unchanged Node.js and real Compose acceptance against
 each published VM digest are required; local tests and an older import-only
