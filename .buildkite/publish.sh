@@ -8,33 +8,47 @@ export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d)
 trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 
-for image in base runtime namespace-runtime smol-runtime; do
-  dockerfile="$image/Dockerfile"
+for image in base runtime runtime-docker; do
+  build_options=(--file base/Dockerfile)
+  if [[ "$image" != base ]]; then
+    build_options=(--file runtime/Dockerfile --target "$image")
+  fi
   ref="$registry/$image:$tag"
-  latest_ref="$registry/$image:latest"
 
   echo "--- Build $image"
   docker buildx build --platform linux/amd64 --provenance=false --load \
     --build-arg "SOURCE_REVISION=$BUILDKITE_COMMIT" \
-    --tag "$ref" --tag "$latest_ref" --file "$dockerfile" .
+    --tag "$ref" "${build_options[@]}" .
 
-  docker run --rm --entrypoint sha256sum "$ref" /etc/buildkite/byoc-image \
-    > "artifacts/$image-marker.sha256"
-  docker run --rm --entrypoint cat "$ref" /etc/buildkite/byoc-image \
-    > "artifacts/$image-marker.txt"
-  if [[ "$image" != base ]]; then
-    docker run --rm --entrypoint bash "$ref" -ec \
-      'test -x /bin/start; test -x /bin/ready; bash -n /bin/start /bin/ready; sha256sum -c /etc/buildkite/agent.sha256'
-    docker run --rm --entrypoint buildkite-agent "$ref" start --help \
-      > "artifacts/$image-docker-executor-help.txt"
-    grep -F -- --executor-docker-image "artifacts/$image-docker-executor-help.txt"
-    docker run --rm --entrypoint cat "$ref" /etc/buildkite/agent.sha256 \
-      > "artifacts/$image-agent.sha256"
-  else
+  # Read metadata from the host so the scratch runtime needs no shell or coreutils.
+  (
+    container=$(docker create "$ref")
+    trap 'docker rm "$container"' EXIT
+    docker cp "$container:/etc/buildkite/byoc-image" "artifacts/$image-marker.txt"
+    marker_sha256=$(sha256sum < "artifacts/$image-marker.txt")
+    printf '%s  /etc/buildkite/byoc-image\n' "${marker_sha256%% *}" > "artifacts/$image-marker.sha256"
+    if [[ "$image" != base ]]; then
+      docker cp "$container:/etc/buildkite/agent.sha256" "artifacts/$image-agent.sha256"
+      actual=$(docker cp "$container:/usr/bin/buildkite-agent" - | tar -xO | sha256sum)
+      test "${actual%% *}" = "$(cut -d ' ' -f1 "artifacts/$image-agent.sha256")"
+    fi
+  )
+
+  if [[ "$image" == base ]]; then
     docker run --rm --entrypoint bash "$ref" -ec \
       'if command -v buildkite-agent; then exit 1; fi; node --version; git lfs version; aws --version; docker compose version; docker buildx version' \
       > artifacts/base-tools.txt
+    continue
   fi
+
+  entrypoint=/bin/start
+  if [[ "$image" == runtime-docker ]]; then
+    docker run --rm --entrypoint bash "$ref" -ec \
+      'for script in /bin/boot /bin/prepare /bin/ready /bin/start; do test -x "$script"; bash -n "$script"; done'
+    entrypoint=/usr/bin/buildkite-agent
+  fi
+  docker run --rm --entrypoint "$entrypoint" "$ref" start --help > "artifacts/$image-docker-executor-help.txt"
+  grep -F -- --executor-docker-image "artifacts/$image-docker-executor-help.txt"
 
   echo "--- Publish $image with short-lived OIDC"
   buildkite-agent oidc request-token \
@@ -48,7 +62,6 @@ for image in base runtime namespace-runtime smol-runtime; do
     exit 1
   fi
   digest_ref="$registry/$image@$digest"
-  docker push "$latest_ref"
   jq -n --arg image "$image" --arg reference "$digest_ref" \
     --arg source_revision "$BUILDKITE_COMMIT" \
     --arg marker_path /etc/buildkite/byoc-image \

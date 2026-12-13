@@ -8,60 +8,38 @@ deployment trigger or GitHub Actions publisher.
 
 | Input | Image | Purpose |
 | --- | --- | --- |
-| `runtime/Dockerfile` | `runtime` | Shared Linux runtime with Docker Engine and a source-pinned experimental host agent |
-| `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
-| `smol-runtime/Dockerfile` | `smol-runtime` | Smol Machines guest with Docker Engine and a pinned published Linux agent |
+| `runtime/Dockerfile --target runtime` | `runtime` | Static host agent for a provider-managed Docker socket |
+| `runtime/Dockerfile --target runtime-docker` | `runtime-docker` | The same agent layers plus Docker Engine for an isolated guest |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
 
-The publisher builds the base first, then the provider runtimes. It pushes
-`lab-${BUILDKITE_COMMIT}` and `latest` for each image. For reproducible qualification,
+The publisher validates `base` without pushing it, then pushes `runtime` and
+`runtime-docker` with `lab-${BUILDKITE_COMMIT}` tags only. It leaves `latest`
+unchanged. For reproducible qualification,
 use the immutable reference in the build's `artifacts/<image>.json`, which records the source
 revision, platform, and SHA-256 of `/etc/buildkite/byoc-image`.
 The build also records each runtime's host agent binary hash and experimental command help.
 
 The host agent supplies its own binary read-only at `/buildkite-agent/bin/buildkite-agent` in the job container.
 No agent is registered at build time and no job/provider credentials are baked into the images.
-E2B template preparation calls image-owned `/bin/start` and `/bin/ready`.
-They start the uncredentialed Docker service idempotently with `systemctl start docker.service`,
-check `docker info`, and pull `base:latest` before capturing warm state. E2B already starts system services;
-launching a second `dockerd` conflicts with the running daemon. Preparation must
-not start a registered agent.
+Both Linux images run `/bin/start start <agent args>` with job-scoped credentials. Neither pulls
+a job image before acquisition. Choose the runtime based on who supplies the Docker daemon.
 
-Other providers can import `runtime` unchanged or build a thin derivative for their boot requirements.
-Its default command starts Docker directly. `/bin/start` with agent arguments waits up to 30 seconds
-for the existing Docker endpoint, pulls the default job image, then execs the baked agent without
-starting another daemon. For example, `/bin/start start --config /dev/null --executor docker`.
-For guests without systemd or an existing daemon, use `/bin/start --with-docker start <agent args>`.
-This mode owns Docker, waits for the daemon without pulling `base:latest`, runs the agent, and preserves its exit status. When
-`/var/lib/docker` is on overlay, such as a Fly Machine root filesystem, it first mounts an ext4 loop
-file there so overlay2 works; the file is disposable root filesystem storage. Daemon
-failure fails startup or the running agent. TERM interrupts readiness and stops the agent and Docker;
-cleanup allows five seconds before killing their remaining process groups.
+`runtime` runs the agent directly. Namespace supplies a Docker API socket
+(`dockerSockPath: /var/run/docker.sock`) with container-aware bind mounts for sibling containers.
 With an ordinary mounted host socket, build, context, plugin, and agent executable paths must exist
 at the same absolute paths on the Docker host: the executor bind-mounts its own executable into jobs.
-A provider must export the agent there or use a derivative that executes it from a shared mount.
 
-Namespace injects its Docker proxy into the host-agent container with `dockerSockPath: /var/run/docker.sock`.
-The executor requires the proxy to launch sibling containers with container-aware bind mounts. The runtime
-does not include `dockerd` or use systemd. `/bin/start` runs `/bin/ready`, which checks the proxy and
-pulls `base:latest`. With no arguments startup only prepares the runtime; with agent arguments it then
-execs the pinned agent. Invoke `start` with `--executor-docker-mount-socket=false` so the job itself
-does not receive the proxy socket. The agent binary is copied and checksum-verified from the immutable
-E2B runtime build for agent revision `6592e5808206fd1eae39ee764e9a137d6e78f051`; its boot scripts are not copied.
-Pin the digest from the Namespace publish job in Rails for dev. Do not ship the Rails integration
-until it passes qualification on real Namespace.
+`runtime-docker` waits for a guest daemon or starts and supervises one alongside the agent.
+The supervisor propagates the agent exit status, stops Docker on exit and fails if Docker dies.
 
-Smol Machines imports `smol-runtime` as the guest image, not the job image.
-The image starts Docker without systemd, using `/storage/docker` on Smol Cloud's
-ext4 disk. For local `smolvm`, attach guest volumes at `/var/lib/docker` and
-`/var/lib/containerd`. Startup refuses to use the guest root filesystem or a
-host Docker socket. `/bin/ready` checks the guest Docker daemon before the
-agent starts. Use a `docker save` archive if local native registry import fails.
+- Fly and WarpBuild Linux launch the job directly. WarpBuild uses a privileged container with a
+  volume at `/var/lib/docker`. On an overlay root, Fly uses a disposable ext4 loop mount for overlay2.
+- TensorLake and Smol boot the image's default `/bin/boot` command before launching the job.
+  Smol sets `DOCKER_STORAGE_MOUNT=/storage` to require an ext4 disk there or dedicated volumes
+  at both `/var/lib/docker` and `/var/lib/containerd`.
+- E2B prepares templates with `/bin/prepare` and `/bin/ready` without job credentials. Preparation
+  uses the Docker service on systemd guests. Readiness checks the Docker API without pulling images.
 
-WarpBuild supplies fixed guests. Linux runs the shared `runtime` as a privileged
-container with `/bin/start --with-docker start <agent args>` and a Docker volume at
-`/var/lib/docker`. The inner daemon owns job containers and Compose sidecars;
-the host socket is not mounted into the runtime.
 For native macOS, `warpbuild-runtime/build.sh OUTPUT_DIRECTORY` uses GNU tar to
 build a reproducible ARM64 archive with a checksum-pinned published agent.
 Its `bin/ready` verifies the agent and prepares directories; `bin/start start
@@ -74,8 +52,8 @@ The experimental agent uses `start --experiment docker-executor --executor docke
 with the shared base as `--executor-docker-image`. The server resolves
 step, pipeline, queue, then default image into the typed Agent API `image` field;
 `BUILDKITE_IMAGE` cannot select it. The job image supplies its shell, Git and CA
-certificates. For Smol, Buildkite mounts the guest's Docker CLI and Compose
-plugin read-only into the selected job image. Compose services run as sibling
+certificates, plus any SSH tools needed for checkout. Jobs using Compose must include
+the Docker CLI and Compose plugin in their image, as `base` does. Compose services run as sibling
 containers on the guest's Docker daemon. The registered agent stays outside
 the job container. Docker socket access defaults on and grants VM control, so each VM
 must run one job and be destroyed after it. At the pinned agent revision,

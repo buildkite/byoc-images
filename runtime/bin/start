@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# == 0 )); then
-  exec sudo -n /usr/bin/systemctl start docker.service
+if [[ -S /var/run/docker.sock || -e /run/docker-booting ]]; then
+  /bin/ready
+  exec /usr/bin/buildkite-agent "$@"
 fi
 
-daemon_pid=
 pids=()
 
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
@@ -31,34 +31,15 @@ trap 'cleanup' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-if [[ "$1" == --with-docker ]]; then
-  shift
-  # overlay2 cannot use an overlay upper directory, such as a Fly Machine's root filesystem.
-  mkdir -p /var/lib/docker
-  if [[ "$(stat -f -c %T /var/lib/docker)" == overlayfs ]]; then
-    truncate -s "$(( $(df -Pm /var/lib | awk 'NR == 2 { print $4 }') - 1024 ))M" /var/lib/docker.img
-    mkfs.ext4 -q -F -m 0 /var/lib/docker.img
-    mount -o loop /var/lib/docker.img /var/lib/docker
-  fi
-  setsid dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 \
-    --exec-opt native.cgroupdriver=cgroupfs --mtu=1400 &
-  daemon_pid=$!
-  pids+=("$daemon_pid")
-  # A fresh daemon has no warm state to keep, so let the agent pull only the job's image.
-  setsid /bin/bash -euc 'for _ in {1..30}; do docker info >/dev/null 2>&1 && break; sleep 1; done
-    docker info >/dev/null; exec /usr/bin/buildkite-agent "$@"' -- "$@" &
-else
-  setsid /bin/ready &
-fi
+env -u BUILDKITE_AGENT_TOKEN setsid /bin/boot &
+daemon_pid=$!
+pids+=("$daemon_pid")
+setsid /bin/bash -ec '/bin/ready; exec /usr/bin/buildkite-agent "$@"' -- "$@" &
 pids+=("$!")
 status=0
 wait -n "${pids[@]}" || status=$?
-if [[ -n "$daemon_pid" ]] && ! kill -0 "$daemon_pid" 2>/dev/null; then
+if ! kill -0 "$daemon_pid" 2>/dev/null; then
   echo "Docker exited before the host agent completed" >&2
   exit 1
-fi
-if (( status == 0 )) && [[ -z "$daemon_pid" ]]; then
-  trap - EXIT TERM INT
-  exec /usr/bin/buildkite-agent "$@"
 fi
 exit "$status"

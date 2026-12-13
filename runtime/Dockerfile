@@ -9,11 +9,25 @@ RUN git init . \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "$AGENT_REVISION" \
     && scripts/build-binary.sh linux amd64 "byoc-lab-${AGENT_REVISION}" \
-    && pkg/buildkite-agent-linux-amd64 start --help | grep -F -- --executor-docker-image
+    && strip -o /usr/bin/buildkite-agent pkg/buildkite-agent-linux-amd64 \
+    && buildkite-agent start --help | grep -F -- --executor-docker-image
 
-FROM docker:29-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS docker
+WORKDIR /rootfs
+RUN mkdir -p usr/bin etc/buildkite etc/ssl/certs buildkite/builds buildkite/job-context/sockets \
+    && mkdir -m 1777 tmp \
+    && ln -s usr/bin bin \
+    && cp /usr/bin/buildkite-agent usr/bin/ \
+    && ln -s buildkite-agent usr/bin/start \
+    && cp /etc/ssl/certs/ca-certificates.crt etc/ssl/certs/ \
+    && grep '^root:' /etc/passwd > etc/passwd \
+    && grep '^root:' /etc/group > etc/group \
+    && sha256sum /usr/bin/buildkite-agent > etc/buildkite/agent.sha256
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+ARG SOURCE_REVISION
+RUN printf 'image=runtime\nsource_revision=%s\nagent_revision=%s\nqualification=lab-only\n' \
+       "$SOURCE_REVISION" "$AGENT_REVISION" > /byoc-image
+
+FROM scratch AS runtime
 
 ARG SOURCE_REVISION
 ARG AGENT_REVISION=6592e5808206fd1eae39ee764e9a137d6e78f051
@@ -22,22 +36,21 @@ LABEL org.opencontainers.image.source="https://github.com/buildkite/byoc-images"
       com.buildkite.byoc.agent-revision="$AGENT_REVISION" \
       com.buildkite.byoc.qualification="lab-only"
 
+COPY --from=agent /rootfs/ /
+COPY --from=agent /byoc-image /etc/buildkite/byoc-image
+CMD ["/bin/start", "start"]
+
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS engine
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       bash ca-certificates curl docker.io \
-       git iptables openssh-client sudo \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl docker.io iptables sudo e2fsprogs \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /etc/buildkite /buildkite/builds /buildkite/job-context \
-    && printf 'image=runtime\nsource_revision=%s\nagent_revision=%s\nqualification=lab-only\n' \
-       "$SOURCE_REVISION" "$AGENT_REVISION" > /etc/buildkite/byoc-image \
+    && rm -f /usr/bin/containerd-stress /usr/bin/ctr /usr/bin/docker \
+    && mkdir -p /etc/buildkite \
     && dpkg-query -W > /etc/buildkite/packages.txt
 
-COPY --from=docker /usr/local/bin/docker /usr/bin/docker
-COPY --from=docker /usr/local/libexec/docker/cli-plugins/ /usr/local/lib/docker/cli-plugins/
-COPY --from=agent /src/agent/pkg/buildkite-agent-linux-amd64 /usr/bin/buildkite-agent
-COPY --chmod=755 runtime/bin/start runtime/bin/ready /usr/bin/
-RUN buildkite-agent start --help | grep -F -- --executor-docker-image \
-    && sha256sum /usr/bin/buildkite-agent > /etc/buildkite/agent.sha256 \
-    && dockerd --version && docker compose version && docker buildx version
-
-CMD ["dockerd", "--host=unix:///var/run/docker.sock"]
+FROM runtime AS runtime-docker
+COPY --from=engine / /
+COPY --chmod=755 runtime/bin/ /usr/bin/
+RUN sed -i 's/^image=runtime$/image=runtime-docker/' /etc/buildkite/byoc-image \
+    && sha256sum -c /etc/buildkite/agent.sha256 && dockerd --version
+CMD ["/bin/boot"]
