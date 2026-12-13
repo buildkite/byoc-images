@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+for _ in {1..30}; do
+  if sudo -n /usr/bin/docker info >/dev/null 2>&1; then break; fi
+  sleep 1
+done
 sudo -n /usr/bin/docker info >/dev/null
 exec sudo -n /usr/bin/docker pull packages.buildkite.com/buildkite/byoc/base:latest

@@ -8,7 +8,7 @@ deployment trigger or GitHub Actions publisher.
 
 | Input | Image | Purpose |
 | --- | --- | --- |
-| `e2b-runtime/Dockerfile` | `e2b-runtime` | E2B import/boot fixture with Docker Engine and a source-pinned experimental host agent |
+| `runtime/Dockerfile` | `runtime` | Shared Linux runtime with Docker Engine and a source-pinned experimental host agent |
 | `namespace-runtime/Dockerfile` | `namespace-runtime` | Namespace host-agent container using the provider's Docker proxy |
 | `smol-runtime/Dockerfile` | `smol-runtime` | Smol Machines guest with Docker Engine and a pinned published Linux agent |
 | `base/Dockerfile` | `base` | Hosted-toolset-derived job container with Docker client tools, without the agent |
@@ -26,6 +26,18 @@ They start the uncredentialed Docker service idempotently with `systemctl start 
 check `docker info`, and pull `base:latest` before capturing warm state. E2B already starts system services;
 launching a second `dockerd` conflicts with the running daemon. Preparation must
 not start a registered agent.
+
+Other providers can import `runtime` unchanged or build a thin derivative for their boot requirements.
+Its default command starts Docker directly. `/bin/start` with agent arguments waits up to 30 seconds
+for the existing Docker endpoint, pulls the default job image, then execs the baked agent without
+starting another daemon. For example, `/bin/start start --config /dev/null --executor docker`.
+For guests without systemd or an existing daemon, use `/bin/start --with-docker start <agent args>`.
+This mode owns Docker, waits for readiness, runs the agent, and preserves its exit status. Daemon
+failure fails startup or the running agent. TERM interrupts readiness and stops the agent and Docker;
+cleanup allows five seconds before killing their remaining process groups.
+With an ordinary mounted host socket, build, context, plugin, and agent executable paths must exist
+at the same absolute paths on the Docker host: the executor bind-mounts its own executable into jobs.
+A provider must export the agent there or use a derivative that executes it from a shared mount.
 
 Namespace injects its Docker proxy into the host-agent container with `dockerSockPath: /var/run/docker.sock`.
 The executor requires the proxy to launch sibling containers with container-aware bind mounts. The runtime
