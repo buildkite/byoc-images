@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -d /run/systemd/system ]]; then
+  exec sudo -n /usr/bin/systemctl start docker.service
+fi
+exec sudo -n /bin/boot

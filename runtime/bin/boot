@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -S /var/run/docker.sock ]]; then
+  echo 'Refusing to start Docker over an existing socket' >&2
+  exit 1
+fi
+touch /run/docker-booting
+data_root=/var/lib/docker
+mkdir -p "$data_root"
+if [[ -n ${DOCKER_STORAGE_MOUNT:-} ]]; then
+  if [[ $(findmnt -n -o FSTYPE --mountpoint "$DOCKER_STORAGE_MOUNT") == ext4 ]]; then
+    data_root="$DOCKER_STORAGE_MOUNT/docker"
+  elif ! mountpoint -q /var/lib/docker || ! mountpoint -q /var/lib/containerd; then
+    echo 'Docker needs ext4 storage or dedicated Docker and containerd volumes' >&2
+    exit 1
+  fi
+elif [[ $(stat -f -c %T /var/lib/docker) == overlayfs ]]; then
+  # Fly's overlay root cannot be an overlay2 upper directory.
+  truncate -s "$(( $(df -Pm /var/lib | awk 'NR == 2 { print $4 }') - 1024 ))M" /var/lib/docker.img
+  mkfs.ext4 -q -F -m 0 /var/lib/docker.img
+  mount -o loop /var/lib/docker.img /var/lib/docker
+fi
+exec dockerd --host=unix:///var/run/docker.sock --storage-driver=overlay2 --data-root="$data_root" \
+  --exec-opt native.cgroupdriver=cgroupfs --mtu=1400

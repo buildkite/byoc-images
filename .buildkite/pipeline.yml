@@ -5,9 +5,8 @@ steps:
   - label: ":docker: Validate image inputs"
     key: validate
     command:
-      - docker build --check -f runtime/Dockerfile .
-      - docker build --check -f namespace-runtime/Dockerfile .
-      - docker build --check -f smol-runtime/Dockerfile .
+      - docker build --check --target runtime -f runtime/Dockerfile .
+      - docker build --check --target runtime-docker -f runtime/Dockerfile .
       - docker build --check -f base/Dockerfile .
     timeout_in_minutes: 5
 
