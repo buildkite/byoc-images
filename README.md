@@ -56,6 +56,18 @@ ext4 disk. For local `smolvm`, attach guest volumes at `/var/lib/docker` and
 host Docker socket. `/bin/ready` checks the guest Docker daemon before the
 agent starts. Use a `docker save` archive if local native registry import fails.
 
+WarpBuild supplies fixed guests. Linux runs the shared `runtime` as a privileged
+container with `/bin/start --with-docker start <agent args>` and a Docker volume at
+`/var/lib/docker`. The inner daemon owns job containers and Compose sidecars;
+the host socket is not mounted into the runtime.
+For native macOS, `warpbuild-runtime/build.sh OUTPUT_DIRECTORY` uses GNU tar to
+build a reproducible ARM64 archive with a checksum-pinned published agent.
+Its `bin/ready` verifies the agent and prepares directories; `bin/start start
+<agent args>` runs it. With no arguments, `start` only prepares the runtime.
+The `warpbuild-runtime-v1` GitHub release contains the macOS archive and
+`SHA256SUMS`; it is separate from OCI publication. Changing bundle contents
+requires a new release and updated consumer checksum pins.
+
 The experimental agent uses `start --experiment docker-executor --executor docker`
 with the shared base as `--executor-docker-image`. The server resolves
 step, pipeline, queue, then default image into the typed Agent API `image` field;

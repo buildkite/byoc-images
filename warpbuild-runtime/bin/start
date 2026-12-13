@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+runtime=$(cd "$(dirname "$0")/.." && pwd)
+"$runtime/bin/ready"
+if [[ $# == 0 ]]; then
+  exit 0
+fi
+
+exec "$runtime/bin/buildkite-agent" "$@" --config /dev/null --no-color \
+  --build-path "$runtime/builds" --plugins-path "$runtime/plugins" >"$runtime/agent.log" 2>&1
