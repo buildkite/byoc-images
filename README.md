@@ -80,7 +80,17 @@ must run one job and be destroyed after it. At the pinned agent revision,
 blocking signature verification rejects per-job images because image selection
 is not yet covered by the signed-step protocol.
 
-These are lab candidates. Unchanged Node.js and real Compose acceptance against
-each published VM digest are required; local tests and an older import-only
-image do not qualify a new release. Do not route customer or production jobs to
-these lab images.
+Qualification is provider-specific. Unchanged Node.js and real Compose acceptance
+against each published runtime digest are required; local tests and an older
+import-only image do not qualify a new release. Do not route customer or production
+jobs to an unqualified provider/runtime combination.
+
+WarpBuild qualification passed on Linux 2x with shared runtime digest
+`sha256:94f3c85f1add77efd84145a57287bd916c232e69e0bd05e422f4f24186407de4`:
+Node.js 24 step-image selection, Ubuntu 24.04 pipeline-image selection with exact
+exit status 37, and Compose plugin v5.18.0 with a checkout bind mount, HTTP sidecar
+and named volume. The native macOS ARM64 6x bundle with SHA-256
+`a16254e857de2b8cdf775f15e7568ecf62fb1ada3db00dffd765c3273a63fb59` also passed.
+These were real vendor guests running Buildkite jobs; guest deletion was confirmed
+after each case. This qualifies only the approval-gated WarpBuild pilot, not other
+providers, larger machine sizes or a broad customer rollout.
