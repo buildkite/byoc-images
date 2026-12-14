@@ -17,3 +17,11 @@ steps:
     command: .buildkite/publish.sh
     timeout_in_minutes: 45
     artifact_paths: artifacts/*
+
+  # The trusted template pipeline resolves the runtime itself; pass nothing.
+  - label: ":e2b: Refresh central E2B templates"
+    if: build.branch == "main" && build.source == "webhook"
+    depends_on: publish
+    trigger: byoc-e2b-templates
+    build:
+      branch: main
