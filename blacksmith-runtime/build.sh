@@ -25,6 +25,29 @@ test -w /buildkite/job-context
 test -w /buildkite/job-context/sockets
 exec curl -fsS --max-time 5 --unix-socket /var/run/docker.sock http://localhost/_ping
 READY
-sudo -n chmod 0755 /bin/start /bin/ready
+# Blacksmith snapshots only the boot disk. Its default Docker disk is ephemeral.
+sudo -n tee /bin/prepare >/dev/null <<'PREPARE'
+#!/bin/bash
+set -euo pipefail
+sudo -n mkdir -p /opt/buildkite/docker /etc/docker
+sudo -n python3 - <<'PY'
+import json
+from pathlib import Path
+
+config = Path('/etc/docker/daemon.json')
+settings = json.loads(config.read_text()) if config.exists() else {}
+settings['data-root'] = '/opt/buildkite/docker'
+config.write_text(json.dumps(settings))
+PY
+sudo -n systemctl restart docker.service
+/bin/ready
+root=$(docker info --format '{{.DockerRootDir}}')
+test "$root" = /opt/buildkite/docker
+test "$(findmnt -n -T "$root" -o SOURCE)" = "$(findmnt -n -T / -o SOURCE)"
+docker pull -- "$1"
+sudo -n systemctl stop docker.service docker.socket
+sync
+PREPARE
+sudo -n chmod 0755 /bin/start /bin/ready /bin/prepare
 /bin/start
 /bin/ready
