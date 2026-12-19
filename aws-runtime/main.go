@@ -45,7 +45,14 @@ func (r *runner) run(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	daemon := exec.Command("/bin/boot")
-	if daemon.Start() != nil || exec.Command("/bin/ready").Run() != nil {
+	// Child output can contain job credentials. Report only the failed stage and status.
+	if err := daemon.Start(); err != nil {
+		log.Printf("Docker start failed: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	if err := exec.Command("/bin/ready").Run(); err != nil {
+		log.Printf("Docker readiness failed: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -54,13 +61,16 @@ func (r *runner) run(w http.ResponseWriter, req *http.Request) {
 	for key, value := range payload.Env {
 		agent.Env = append(agent.Env, key+"="+value)
 	}
-	if agent.Start() != nil {
+	if err := agent.Start(); err != nil {
+		log.Printf("Agent start failed: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
 	r.job = job
 	go func() {
-		agent.Wait()
+		if err := agent.Wait(); err != nil {
+			log.Printf("Agent exited: %v", err)
+		}
 		os.Exit(agent.ProcessState.ExitCode())
 	}()
 }
